@@ -4,12 +4,12 @@
  */
 component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
 
-	variables.FORBIDDEN = [ "log4j:log4j", "org.slf4j:slf4j-log4j12", "com.mchange:c3p0", "com.zaxxer:HikariCP-java7" ];
+	variables.FORBIDDEN = [ "log4j:log4j", "org.slf4j:slf4j-log4j12", "com.zaxxer:HikariCP-java7" ];
 
 	function run() {
 		describe( "LDEV-6662 Quartz logging dependencies", function() {
 
-			it( "declares no log4j 1.x, slf4j-log4j12 or connection pool dependencies", function() {
+			it( "declares no log4j 1.x, slf4j-log4j12 or HikariCP-java7 dependencies", function() {
 				loop array=[ "org.lucee.extension.quartz.Quartz", "org.lucee.extension.quartz.JavaSettings" ] item="local.cfc" {
 					var coords = declaredCoords( cfc );
 					expect( coords ).toInclude( "org.quartz-scheduler:quartz" );
@@ -18,6 +18,32 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
 						expect( coords ).notToInclude( bad, "#cfc# still declares #bad#" );
 					}
 				}
+			} );
+
+			// LDEV-7025: c3p0, mchange-commons-java (via quartz 2.3.2) and Jackson (via quartz-redis-jobstore) are pinned to patched versions, nearest wins
+			it( "declares patched versions of c3p0, mchange-commons-java and Jackson", function() {
+				var pins = {
+					"com.mchange:c3p0": "0.14.2",
+					"com.mchange:mchange-commons-java": "0.6.1",
+					"com.fasterxml.jackson.core:jackson-core": "2.18.12",
+					"com.fasterxml.jackson.core:jackson-annotations": "2.18.12",
+					"com.fasterxml.jackson.core:jackson-databind": "2.18.12"
+				};
+				loop array=[ "org.lucee.extension.quartz.Quartz", "org.lucee.extension.quartz.JavaSettings" ] item="local.cfc" {
+					var found = {};
+					loop array=javaSettingsOf( cfc ).maven item="local.m" {
+						if ( isStruct( m ) ) found[ m.groupId & ":" & m.artifactId ] = m.version;
+					}
+					loop struct=pins index="local.coord" item="local.version" {
+						expect( found[ coord ] ?: "" ).toBe( version, "#cfc# must pin #coord# to #version#" );
+					}
+				}
+			} );
+
+			it( "loads Jackson 2.18 instead of the 2.11.1 of quartz-redis-jobstore", function() {
+				var js = javaSettingsOf( "org.lucee.extension.quartz.Quartz" );
+				expect( createObject( "java", "com.fasterxml.jackson.core.json.PackageVersion", js ).VERSION.toString() ).toInclude( "2.18." );
+				expect( createObject( "java", "com.fasterxml.jackson.databind.cfg.PackageVersion", js ).VERSION.toString() ).toInclude( "2.18." );
 			} );
 
 			it( "binds Quartz's SLF4J to the no-op logger, not log4j", function() {
