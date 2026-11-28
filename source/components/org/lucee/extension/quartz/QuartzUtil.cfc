@@ -387,6 +387,59 @@ component {
         return timeout>0?timeout:arguments.defaultTimeout;
     }
 
+    /**
+     * Returns the name of the variable cfschedule action="list" writes its result to (LDEV-7023):
+     * the attribute returnVariable (the classic name) wins over result, a blank or missing name falls back to "cfschedule".
+     *
+     * @attributes The attributes of the tag
+     */
+    public static string function resolveResultName(required struct attributes) {
+        var name=trim(arguments.attributes.returnVariable?:"");
+        if(!len(name)) name=trim(arguments.attributes.result?:"");
+        return len(name)?name:"cfschedule";
+    }
+
+    /**
+     * Sets a variable for the caller of a CFC based tag the way a built in tag does it with
+     * pageContext.setVariable() (LDEV-7023). A plain name ("tasks") is set as is, the first part of a
+     * dotted name ("local.tasks", "request.tasks", "variables.my.tasks") is resolved against the caller
+     * (a scope or an existing struct), missing structs on the way are created.
+     *
+     * @caller The caller scope the tag got in onStartTag()/onEndTag() (or any struct)
+     * @name The name of the variable, plain or dotted
+     * @value The value to set
+     */
+    public static void function setCallerVariable(required struct caller, required string name, required any value) {
+        var parts=listToArray(trim(arguments.name), ".", true);
+        if(arrayLen(parts)==0) {
+            throw(type="Schedule.InvalidAttribute", message="Invalid variable name [#arguments.name#]");
+        }
+        for(var part in parts) {
+            if(!len(trim(part))) {
+                throw(type="Schedule.InvalidAttribute", message="Invalid variable name [#arguments.name#]", detail="The name contains an empty part.");
+            }
+        }
+        var target=arguments.caller;
+        var count=arrayLen(parts);
+        for(var i=1;i<count;i++) {
+            var key=trim(parts[i]);
+            var next=target[key]?:nullValue();
+            if(isNull(next)) {
+                target[key]={};
+                next=target[key];
+            }
+            else if(!isStruct(next)) {
+                throw(
+                    type="Schedule.InvalidAttribute",
+                    message="Cannot set the variable [#arguments.name#]",
+                    detail="[#key#] exists but is not a struct or scope."
+                );
+            }
+            target=next;
+        }
+        target[trim(parts[count])]=arguments.value;
+    }
+
     public static function getListeners(quartz) {
         var raw=quartz.getListeners();
         var config=quartz.getConfig();
