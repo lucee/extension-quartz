@@ -14,5 +14,6 @@
 		<custom key="btnAdd">Add</custom>
 		<custom key="btnSet">Set</custom>
 		<custom key="btnAddUpdate">Add or Update</custom>
+		<custom key="btnImport">Import</custom>
 	</language>
 </languages>

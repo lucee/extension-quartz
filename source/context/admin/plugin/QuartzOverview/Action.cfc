@@ -11,7 +11,12 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
 
 	public function overview(struct lang, struct app, struct req) {
 		variables.state="undefined";
-		try { 
+		variables.hasClassicTasks=false;
+		try {
+            try {
+                variables.hasClassicTasks=org.lucee.extension.quartz.ClassicMigrator::hasTasks();
+            }
+            catch(e) {}
             variables.state=GatewayState(variables.gatewayName);
             if("running"==variables.state) {
                 variables.quartz=getQuartz(variables.gatewayName);
@@ -46,6 +51,15 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
             else if(structKeyExists(form, "restart")) {
                 GatewayAction(variables.gatewayName,"stop",true);
                 GatewayAction(variables.gatewayName,"start",true);
+            }
+            // import classic scheduled tasks (LDEV-5619)
+            else if(structKeyExists(form, "import")) {
+                var quartz=getQuartz(variables.gatewayName);
+                var jobs=org.lucee.extension.quartz.ClassicMigrator::translateTasksToJobs();
+                loop array=jobs item="local.job" {
+                    quartz.addJob(job);
+                }
+                org.lucee.extension.quartz.ClassicMigrator::pauseTasks();
             }
         }
         catch(cfcatch) {

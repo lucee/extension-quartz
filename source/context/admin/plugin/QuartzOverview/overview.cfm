@@ -121,6 +121,21 @@
 		   </tr>
 	   </tbody>
 	</table>
+	<cfif variables.hasClassicTasks ?: false>
+		<form action="#action('update')#" method="post">
+			<h2>Import Classic Scheduled Tasks</h2>
+			<p>Classic scheduled tasks from <code>scheduler.xml</code> were found. Click <b>#lang.btnImport#</b> to import them into Quartz and pause the classic tasks so they do not run twice.</p>
+			<table class="maintbl checkboxtbl">
+			<tfoot>
+			<tr>
+				<td>
+					<input class="b submit" type="submit" name="import" value="#lang.btnImport#" />
+				</td>
+			</tr>
+			</tfoot>
+			</table>
+		</form>
+	</cfif>
 	</cfoutput>
 	</cfif>
 	
