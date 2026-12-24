@@ -93,7 +93,8 @@ component {
         loop array=taskNodes item="local.node" {
             var attrs = node.xmlAttributes ?: {};
             // skip hidden internal tasks (matches Scheduler.getAllScheduleTasks())
-            if(isBoolean(attrs.hidden ?: false) && (attrs.hidden == true)) continue;
+            var hiddenVal = attrs.hidden ?: false;
+            if(isBoolean(hiddenVal) && (hiddenVal == true)) continue;
             var taskUrl = trim(attrs.url ?: "");
             if(!len(taskUrl)) continue;
 

@@ -310,15 +310,38 @@ component extends="QuartzSupport" javaSettings='{
                     // LDEV-5618: import classic Lucee scheduled tasks from deploy/scheduler.xml
                     var schedulerXmlFile=getPageContext().getConfig().getDeployDirectory().getReal("scheduler.xml");
                     if(fileExists(schedulerXmlFile)) {
+                        var allImported=true;
+                        var importedCount=0;
                         try {
                             var importedJobs=ClassicMigrator::translateXmlToJobs(schedulerXmlFile);
                             loop array=importedJobs item="local.job" {
-                                cfc.addJob(job);
+                                try {
+                                    cfc.addJob(job);
+                                    importedCount++;
+                                }
+                                catch(jobEx) {
+                                    allImported=false;
+                                    log log=logname type="error" text="Quartz Scheduler: failed to import job [#job.label?:job.url?:''#] from [#schedulerXmlFile#]: #jobEx.message#" exception=jobEx;
+                                }
                             }
-                            log log=logname type="info" text="Quartz Scheduler: imported #arrayLen(importedJobs)# job(s) from [#schedulerXmlFile#]";
+                            if(importedCount > 0) {
+                                log log=logname type="info" text="Quartz Scheduler: imported #importedCount# job(s) from [#schedulerXmlFile#]";
+                            }
                         }
-                        finally {
-                            if(fileExists(schedulerXmlFile)) fileDelete(schedulerXmlFile);
+                        catch(xmlEx) {
+                            allImported=false;
+                            log log=logname type="error" text="Quartz Scheduler: failed to parse [#schedulerXmlFile#]: #xmlEx.message#" exception=xmlEx;
+                        }
+                        if(fileExists(schedulerXmlFile)) {
+                            if(allImported) {
+                                fileDelete(schedulerXmlFile);
+                            }
+                            else {
+                                var failedFile=schedulerXmlFile & ".failed";
+                                if(fileExists(failedFile)) fileDelete(failedFile);
+                                fileMove(schedulerXmlFile, failedFile);
+                                log log=logname type="warn" text="Quartz Scheduler: renamed failed import file to [#failedFile#]";
+                            }
                         }
                     }
                 }
