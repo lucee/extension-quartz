@@ -121,6 +121,11 @@
 		   </tr>
 	   </tbody>
 	</table>
+	<cfif variables.hasClassicTasks ?: false>
+		<div class="comment" style="margin-top:10px;">
+			Classic scheduled tasks were found. You can import them (with options to keep, pause, or delete the originals) on the <a href="?action=plugin&amp;plugin=QuartzJobs">Quartz Jobs</a> page.
+		</div>
+	</cfif>
 	</cfoutput>
 	</cfif>
 	

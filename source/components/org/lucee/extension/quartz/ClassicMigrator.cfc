@@ -5,12 +5,22 @@ component {
         static.BASE_DATE = createDate(1899, 12, 30); // Old scheduler base date
     }
 
-    public static function hasTasks() {
+    private static boolean function isTaskPaused(required any task) {
+        var paused = isStruct(arguments.task) ? (arguments.task.paused ?: false) : (arguments.task.isPaused() ?: (arguments.task.paused ?: false));
+        return isBoolean(paused) ? (paused == true) : false;
+    }
+
+    public static function hasTasks(boolean includePaused=false) {
     	// in the future the tag cfschedule may get removed, so we do it directly
         var pc=getPageContext();
         var config=pc.getConfig();
         var scheduler=config.getScheduler();
-        return arrayLen(scheduler.getAllScheduleTasks())>0;
+        var tasks=scheduler.getAllScheduleTasks();
+        if(arguments.includePaused) return arrayLen(tasks)>0;
+        loop array=tasks item="local.task" {
+            if(!isTaskPaused(task)) return true;
+        }
+        return false;
     }
 
     public static function deleteTasks() {
@@ -65,7 +75,7 @@ component {
         return rtn.toString();
     }
 
-    public static function translateTasksToJobs() {
+    public static function translateTasksToJobs(boolean includePaused=false) {
         cfsetting(show = true);
         
          // in the future the tag cfschedule may get removed, so we do it directly
@@ -76,6 +86,7 @@ component {
         
         var jobs = [];
         loop array=tasks item="local.task" {
+            if(!arguments.includePaused && isTaskPaused(task)) continue;
             arrayAppend(jobs, translateTaskToJob(task));
         }
         return jobs;

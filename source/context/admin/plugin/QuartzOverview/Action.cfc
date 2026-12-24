@@ -11,7 +11,12 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
 
 	public function overview(struct lang, struct app, struct req) {
 		variables.state="undefined";
-		try { 
+		variables.hasClassicTasks=false;
+		try {
+            try {
+                variables.hasClassicTasks=org.lucee.extension.quartz.ClassicMigrator::hasTasks();
+            }
+            catch(e) {}
             variables.state=GatewayState(variables.gatewayName);
             if("running"==variables.state) {
                 variables.quartz=getQuartz(variables.gatewayName);
