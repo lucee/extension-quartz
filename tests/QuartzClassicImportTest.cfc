@@ -16,20 +16,38 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
                     try { q.stop(); } catch ( any e ) {}
                 }
                 try {
-                    cfschedule( action="delete", task=variables.taskName );
+                    getPageContext().getConfig().getScheduler().removeScheduleTask( variables.taskName, true );
                 } catch ( any e ) {}
             } );
 
             it( "does not re-import or pause a Quartz job when import + pause runs twice", function() {
-                cfschedule(
-                    action = "update",
-                    task = variables.taskName,
-                    operation = "HTTPRequest",
-                    url = "https://example.com/ldev5619.cfm",
-                    interval = "daily",
-                    startDate = "2099-01-01",
-                    startTime = "06:00:00"
+                var scheduler = getPageContext().getConfig().getScheduler();
+                var startDate = createObject( "java", "lucee.runtime.type.dt.DateImpl" ).init( createDate( 2099, 1, 1 ) );
+                var startTime = createObject( "java", "lucee.runtime.type.dt.TimeImpl" ).init( createTime( 6, 0, 0 ) );
+                var classicTask = createObject( "java", "lucee.runtime.schedule.ScheduleTaskImpl" ).init(
+                    scheduler,
+                    variables.taskName,
+                    nullValue(),
+                    startDate,
+                    startTime,
+                    nullValue(),
+                    nullValue(),
+                    "https://example.com/ldev5619.cfm",
+                    javaCast( "int", -1 ),
+                    "daily",
+                    javaCast( "long", 50000 ),
+                    nullValue(),
+                    nullValue(),
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    ""
                 );
+                scheduler.addScheduleTask( classicTask, true );
 
                 expect( org.lucee.extension.quartz.ClassicMigrator::hasTasks() ).toBeTrue( "active classic task should be detected" );
 
