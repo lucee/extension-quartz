@@ -76,10 +76,17 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
 				var jobMissing=duplicate(static.jobListenerFunctionNames);
 				var triggerMissing=duplicate(static.triggerListenerFunctionNames);
 
-				// missing functions
-				loop array=meta.functions?:[] item="local.f" {
-					structDelete(jobMissing,f.name);
-					structDelete(triggerMissing,f.name);
+				// missing functions (walk extends chain so subclasses are accepted)
+				var curMeta=meta;
+				var depth=0;
+				while(isStruct(curMeta) && depth < 32) {
+					depth++;
+					loop array=curMeta.functions?:[] item="local.f" {
+						structDelete(jobMissing,f.name);
+						structDelete(triggerMissing,f.name);
+					}
+					if(!structKeyExists(curMeta,"extends") || !isStruct(curMeta.extends)) break;
+					curMeta=curMeta.extends;
 				}
 				if(structCount(jobMissing) && structCount(triggerMissing)) {
 					cfthrow (
