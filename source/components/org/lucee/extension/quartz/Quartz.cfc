@@ -1094,6 +1094,10 @@ component extends="QuartzSupport" javaSettings='{
 			arguments.internalData=[:];
 			_init(configFile,internalData);
 		}
+		// no instance means the scheduler is not running, same answer as QuartzGateway.getState() (LDEV-7224)
+		if("state"==action) {
+			return "stopped";
+		}
 		if("store"==action) {
 			if("raw"==(data.type?:"raw")) return serializeJson(var:internalData.configUntranslated.store?:{},compact:false);
             return serializeJson(var:internalData.config.store?:{},compact:false);
