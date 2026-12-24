@@ -232,7 +232,6 @@ function insertTemplate(type) {
 			(function() {
 				var storageKey = "quartzJobsAutoRefresh";
 				var timer = null;
-				var initialTextarea = null;
 
 				function isUserBusy() {
 					var active = document.activeElement;
@@ -240,7 +239,7 @@ function insertTemplate(type) {
 						if (active.id !== "quartzAutoRefresh") return true;
 					}
 					var ta = document.getElementById("jobConfigTextarea");
-					if (ta && initialTextarea !== null && ta.value !== initialTextarea) return true;
+					if (ta && ta.value !== ta.defaultValue) return true;
 					var checked = document.querySelectorAll('input[name="row[]"]:checked');
 					if (checked && checked.length > 0) return true;
 					return false;
@@ -257,8 +256,6 @@ function insertTemplate(type) {
 					}
 				};
 
-				var ta = document.getElementById("jobConfigTextarea");
-				if (ta) initialTextarea = ta.value;
 				var sel = document.getElementById("quartzAutoRefresh");
 				if (sel) {
 					var saved = "0";
