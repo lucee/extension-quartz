@@ -181,9 +181,7 @@ component extends="QuartzSupport" javaSettings='{
 
                     // if file is primary, remove all existing listeners first so config is always authoritative
                     if(isPrimaryFile) {
-                        loop struct=existingListener index="local.name" {
-                            variables.scheduler.getListenerManager().removeJobListener(name);
-                        }
+                        removeConfiguredListeners();
                         existingListener = {};
                     }
 
@@ -364,9 +362,7 @@ component extends="QuartzSupport" javaSettings='{
 
                 // if file is primary, remove all existing listeners first so config is always authoritative
                 if(isPrimaryFile) {
-                    loop struct=existingListener index="local.name" {
-                        variables.scheduler.getListenerManager().removeJobListener(name);
-                    }
+                    removeConfiguredListeners();
                     existingListener = {};
                 }
 
@@ -464,18 +460,74 @@ component extends="QuartzSupport" javaSettings='{
     }
 
     /**
-     * loads a listener
+     * detects whether a listener CFC implements org.quartz.JobListener, org.quartz.TriggerListener, or both (LDEV-6466)
+     */
+    private struct function detectListenerTypes(required any cfc) {
+        var meta=getMetadata(arguments.cfc);
+        var impl=meta.implementsJava?:"";
+        var isJob=false;
+        var isTrigger=false;
+
+        if(len(trim(impl))) {
+            loop list=impl item="local.iface" {
+                var trimmed=trim(iface);
+                if(trimmed=="org.quartz.JobListener") isJob=true;
+                else if(trimmed=="org.quartz.TriggerListener") isTrigger=true;
+            }
+        }
+
+        if(!isJob && !isTrigger) {
+            var fnNames={};
+            loop array=meta.functions?:[] item="local.f" {
+                fnNames[f.name]=true;
+            }
+            if(structKeyExists(fnNames,"triggerFired") || structKeyExists(fnNames,"vetoJobExecution") || structKeyExists(fnNames,"triggerMisfired") || structKeyExists(fnNames,"triggerComplete")) {
+                isTrigger=true;
+            }
+            if(structKeyExists(fnNames,"jobToBeExecuted") || structKeyExists(fnNames,"jobExecutionVetoed") || structKeyExists(fnNames,"jobWasExecuted")) {
+                isJob=true;
+            }
+            if(!isJob && !isTrigger) isJob=true;
+        }
+
+        return { "job": isJob, "trigger": isTrigger };
+    }
+
+    private void function removeConfiguredListeners() {
+        var manager=variables.scheduler.getListenerManager();
+        loop array=manager.getJobListeners() item="local.listener" {
+            if(isNull(listener) || listener.getName()==ManualRunListener::listenerName()) continue;
+            manager.removeJobListener(listener.getName());
+        }
+        loop array=manager.getTriggerListeners() item="local.listener" {
+            if(isNull(listener)) continue;
+            manager.removeTriggerListener(listener.getName());
+        }
+    }
+
+    /**
+     * loads a job and/or trigger listener (LDEV-6466)
      */
     public boolean function loadListener(listenerData,existingListener) {
         var manager=variables.scheduler.getListenerManager();
-        log log=variables.logName type="debug" text="Quartz Scheduler: loading job listener [#listenerData.component#]";
+        log log=variables.logName type="debug" text="Quartz Scheduler: loading listener [#listenerData.component#]";
         var cfc=createObject("component",listenerData.component);
-        // TODO only call init if exist
-        cfc.init(listenerData);
-        if(structKeyExists(existingListener, cfc.getName())) return false;
-        manager.addJobListener(JavaCast("org.quartz.JobListener",cfc));
-        log log=variables.logName type="debug" text="Quartz Scheduler: loaded job listener [#listenerData.component#]";
-        return true;
+        if(structKeyExists(cfc,"init")) cfc.init(listenerData);
+        var types=detectListenerTypes(cfc);
+        var name=cfc.getName();
+        var added=false;
+
+        if(types.job && isNull(manager.getJobListener(name))) {
+            manager.addJobListener(JavaCast("org.quartz.JobListener",cfc));
+            log log=variables.logName type="debug" text="Quartz Scheduler: loaded job listener [#listenerData.component#]";
+            added=true;
+        }
+        if(types.trigger && isNull(manager.getTriggerListener(name))) {
+            manager.addTriggerListener(JavaCast("org.quartz.TriggerListener",cfc));
+            log log=variables.logName type="debug" text="Quartz Scheduler: loaded trigger listener [#listenerData.component#]";
+            added=true;
+        }
+        return added;
     }
 
     private struct function getExistingJobs() {
@@ -983,11 +1035,14 @@ component extends="QuartzSupport" javaSettings='{
     public boolean function deleteListener(name) {
         if(isNull(variables.scheduler)) return false;
         var manager=variables.scheduler.getListenerManager();
-        var listeners=manager.getJobListener(name);
-        if (!isNull(listeners)) {
-            var cfc=listeners._toComponent();
+        var jobListener=manager.getJobListener(name);
+        var triggerListener=manager.getTriggerListener(name);
+        var target=!isNull(jobListener) ? jobListener : triggerListener;
+        if (!isNull(target)) {
+            var cfc=target.cfc?:target._toComponent();
             var path=getMetaData(cfc).fullname;
-            manager.removeJobListener(name);
+            if(!isNull(jobListener)) manager.removeJobListener(name);
+            if(!isNull(triggerListener)) manager.removeTriggerListener(name);
             
             var listeners=configUntranslated.listeners?:nullValue();
             if(!isNull(listeners)) {
@@ -1033,11 +1088,35 @@ component extends="QuartzSupport" javaSettings='{
 
     public function getListeners(boolean asStruct=false) {
         var listeners=asStruct?[:]:[];
+        var seen={};
         if(!isNull(variables.scheduler)) {
             var manager=variables.scheduler.getListenerManager();
             loop array=manager.getJobListeners() item="local.listener" {
                 if(isNull(listener) || listener.getName()==ManualRunListener::listenerName()) continue;
-                if(asStruct)  listeners[listener.name]=listener;
+                var listenerName=listener.getName();
+                seen[listenerName]=true;
+                if(asStruct) listeners[listenerName]=listener;
+                else arrayAppend(listeners, listener);
+            }
+            loop array=manager.getTriggerListeners() item="local.listener" {
+                if(isNull(listener)) continue;
+                var listenerName=listener.getName();
+                if(structKeyExists(seen, listenerName)) continue;
+                seen[listenerName]=true;
+                if(asStruct) listeners[listenerName]=listener;
+                else arrayAppend(listeners, listener);
+            }
+        }
+        return listeners;
+	}
+
+    public function getTriggerListeners(boolean asStruct=false) {
+        var listeners=asStruct?[:]:[];
+        if(!isNull(variables.scheduler)) {
+            var manager=variables.scheduler.getListenerManager();
+            loop array=manager.getTriggerListeners() item="local.listener" {
+                if(isNull(listener)) continue;
+                if(asStruct) listeners[listener.getName()]=listener;
                 else arrayAppend(listeners, listener);
             }
         }
