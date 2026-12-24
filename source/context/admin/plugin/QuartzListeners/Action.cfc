@@ -5,12 +5,18 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
 	static {
 		static.NL="
 ";
-		static.listenerFunctionNames=[
+		static.jobListenerFunctionNames=[
 			"getName":""
-			,"getDescription":""
 			,"jobToBeExecuted":""
 			,"jobExecutionVetoed":""
 			,"jobWasExecuted":""
+		];
+		static.triggerListenerFunctionNames=[
+			"getName":""
+			,"triggerFired":""
+			,"vetoJobExecution":""
+			,"triggerMisfired":""
+			,"triggerComplete":""
 		];
 	}
 	
@@ -67,15 +73,17 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
 				if(isEmpty(cfc)) throw "you need to define a component name like [org.lucee.extension.quartz.ConsoleListener] that implements the functions defined below.";
 				var instance=createObject("component",cfc); // test loading the cfc
 				var meta=getMetadata(instance);
-				local.names=duplicate(static.listenerFunctionNames);
+				var jobMissing=duplicate(static.jobListenerFunctionNames);
+				var triggerMissing=duplicate(static.triggerListenerFunctionNames);
 
 				// missing functions
-				loop array=meta.functions item="local.f" {
-					structDelete(names,f.name);
+				loop array=meta.functions?:[] item="local.f" {
+					structDelete(jobMissing,f.name);
+					structDelete(triggerMissing,f.name);
 				}
-				if(structCount(names)) {
+				if(structCount(jobMissing) && structCount(triggerMissing)) {
 					cfthrow (
-						message : "Your component is missing the following functions [#structKeyList(names,", ")#]."
+						message : "Your component must implement org.quartz.JobListener (missing: [#structKeyList(jobMissing,", ")#]) or org.quartz.TriggerListener (missing: [#structKeyList(triggerMissing,", ")#])."
 						,detail : "You can find detailed information about the functions below."
 					);
 				}
