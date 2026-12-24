@@ -306,6 +306,21 @@ component extends="QuartzSupport" javaSettings='{
                         }
                         if(fileExists(configFile)) fileDelete(configFile);
                     }
+
+                    // LDEV-5618: import classic Lucee scheduled tasks from deploy/scheduler.xml
+                    var schedulerXmlFile=getPageContext().getConfig().getDeployDirectory().getReal("scheduler.xml");
+                    if(fileExists(schedulerXmlFile)) {
+                        try {
+                            var importedJobs=ClassicMigrator::translateXmlToJobs(schedulerXmlFile);
+                            loop array=importedJobs item="local.job" {
+                                cfc.addJob(job);
+                            }
+                            log log=logname type="info" text="Quartz Scheduler: imported #arrayLen(importedJobs)# job(s) from [#schedulerXmlFile#]";
+                        }
+                        finally {
+                            if(fileExists(schedulerXmlFile)) fileDelete(schedulerXmlFile);
+                        }
+                    }
                 }
                 catch(e) {
                     log log=logname type="error" exception=e;

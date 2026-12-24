@@ -81,12 +81,45 @@ component {
         return jobs;
     }
 
+    /**
+     * Parses a classic Lucee scheduler.xml file (or XML string) and translates its <task> entries to Quartz job structs (LDEV-5618).
+     */
+    public static array function translateXmlToJobs(required string xmlSource) {
+        var xmlContent = fileExists(arguments.xmlSource) ? fileRead(arguments.xmlSource) : arguments.xmlSource;
+        var xmlDoc = xmlParse(xmlContent);
+        var taskNodes = xmlSearch(xmlDoc, "//task");
+        var jobs = [];
+
+        loop array=taskNodes item="local.node" {
+            var attrs = node.xmlAttributes ?: {};
+            // skip hidden internal tasks (matches Scheduler.getAllScheduleTasks())
+            if(isBoolean(attrs.hidden ?: false) && (attrs.hidden == true)) continue;
+            var taskUrl = trim(attrs.url ?: "");
+            if(!len(taskUrl)) continue;
+
+            var pausedVal = attrs.paused ?: false;
+            var taskStruct = {
+                "task": attrs.name ?: "",
+                "url": taskUrl,
+                "paused": isBoolean(pausedVal) ? (pausedVal == true) : false,
+                "interval": trim(attrs.interval ?: ""),
+                "startdate": trim(attrs.startDate ?: ""),
+                "starttime": trim(attrs.startTime ?: ""),
+                "enddate": trim(attrs.endDate ?: ""),
+                "endtime": trim(attrs.endTime ?: "")
+            };
+            arrayAppend(jobs, translateTaskToJob(taskStruct));
+        }
+        return jobs;
+    }
+
     public static function translateTaskToJob(task) {
 
         var job = [:];
         job["label"] = task.task?:"";
-        job["url"] = task.url.toString();
-        job["pause"] = task.isPaused()?:(task.paused?:false);
+        job["url"] = isSimpleValue(task.url) ? task.url : task.url.toString();
+        var paused = isStruct(task) ? (task.paused?:false) : (task.isPaused()?:(task.paused?:false));
+        job["pause"] = isBoolean(paused) ? (paused == true) : false;
         job["slug"] = toSlug(task.task?:"");
          
         
