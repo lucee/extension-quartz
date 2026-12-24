@@ -250,8 +250,12 @@ component extends="QuartzSupport" javaSettings='{
             }
         }
 
-        thread cfc=this logName=variables.logName {
-            while(true) {
+        // only the watcher of the latest start() is active, an older one ends at its next check. The state alone is
+        // not enough, a restart is faster than the check interval, so the old watcher would see "running" again (LDEV-7227)
+        var newWatcherId=createUniqueID();
+        variables.watcherId=newWatcherId;
+        thread cfc=this logName=variables.logName watcherId=newWatcherId {
+            while(cfc.isCurrentWatcher(watcherId)) {
                 var state=cfc.getState();
                 if("running"!=state && "starting"!=state) break;
                 try {
@@ -1003,6 +1007,14 @@ component extends="QuartzSupport" javaSettings='{
 	public string function getState() {
         return variables.state;
 	}
+
+	/**
+	 * checks if the given id belongs to the deploy watcher of the latest start() (LDEV-7227)
+	 */
+	public boolean function isCurrentWatcher(required string watcherId) {
+        return compare(arguments.watcherId, variables.watcherId?:"")==0;
+	}
+
 	public static array function getStates() {
         if(isNull(static.states)) {
             try {
