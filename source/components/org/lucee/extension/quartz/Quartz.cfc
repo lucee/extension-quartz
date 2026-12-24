@@ -463,24 +463,31 @@ component extends="QuartzSupport" javaSettings='{
      * detects whether a listener CFC implements org.quartz.JobListener, org.quartz.TriggerListener, or both (LDEV-6466)
      */
     private struct function detectListenerTypes(required any cfc) {
-        var meta=getMetadata(arguments.cfc);
-        var impl=meta.implementsJava?:"";
         var isJob=false;
         var isTrigger=false;
+        var fnNames={};
+        var cur=getMetadata(arguments.cfc);
+        var depth=0;
 
-        if(len(trim(impl))) {
-            loop list=impl item="local.iface" {
-                var trimmed=trim(iface);
-                if(trimmed=="org.quartz.JobListener") isJob=true;
-                else if(trimmed=="org.quartz.TriggerListener") isTrigger=true;
+        // walk the extends chain so empty subclasses inherit implementsJava and listener methods (LDEV-6466)
+        while(isStruct(cur) && depth < 32) {
+            depth++;
+            var impl=cur.implementsJava?:"";
+            if(len(trim(impl))) {
+                loop list=impl item="local.iface" {
+                    var trimmed=trim(iface);
+                    if(trimmed=="org.quartz.JobListener") isJob=true;
+                    else if(trimmed=="org.quartz.TriggerListener") isTrigger=true;
+                }
             }
+            loop array=cur.functions?:[] item="local.f" {
+                fnNames[f.name]=true;
+            }
+            if(!structKeyExists(cur,"extends") || !isStruct(cur.extends)) break;
+            cur=cur.extends;
         }
 
         if(!isJob && !isTrigger) {
-            var fnNames={};
-            loop array=meta.functions?:[] item="local.f" {
-                fnNames[f.name]=true;
-            }
             if(structKeyExists(fnNames,"triggerFired") || structKeyExists(fnNames,"vetoJobExecution") || structKeyExists(fnNames,"triggerMisfired") || structKeyExists(fnNames,"triggerComplete")) {
                 isTrigger=true;
             }

@@ -8,6 +8,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
     variables.JOB_LISTENER     = "testAdditional.QuartzProbeListener";
     variables.TRIGGER_LISTENER = "testAdditional.QuartzProbeTriggerListener";
     variables.DUAL_LISTENER    = "testAdditional.QuartzProbeDualListener";
+    variables.CHILD_TRIGGER    = "testAdditional.QuartzProbeChildTriggerListener";
 
     function run() {
         describe( "TriggerListener support (LDEV-6466)", function() {
@@ -86,6 +87,18 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
                 q.loadConfig();
                 expect( q.getTriggerListeners().len() ).toBe( 0 );
                 expect( q.getListeners().len() ).toBe( 0 );
+            } );
+
+            it( "detects TriggerListener inherited via extends on an empty subclass", function() {
+                var events = tempFile();
+                var q = startScheduler( {
+                    "jobs": [ { "label": "child trigger probe", "slug": "tl-probe-child", "component": variables.JOB, "interval": 1, "pause": false } ],
+                    "listeners": [ { "component": variables.CHILD_TRIGGER, "file": events, "name": "tl-child" } ]
+                } );
+
+                expect( structKeyExists( q.getTriggerListeners( true ), "tl-child" ) ).toBeTrue( "subclass extending TriggerListener must be registered as a TriggerListener" );
+                waitFor( events, "triggerComplete tl-probe-child" );
+                expect( readEvents( events ) ).toInclude( "triggerFired tl-probe-child" );
             } );
         } );
     }
