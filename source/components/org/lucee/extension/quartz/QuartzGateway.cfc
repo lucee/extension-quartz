@@ -114,7 +114,8 @@ component {
             }
 
             // import tasks from cfschedule
-            var jobs=ClassicMigrator::translateTasksToJobs();
+            // first migration: keep paused classic tasks too, they are imported as paused jobs (LDEV-5619)
+            var jobs=ClassicMigrator::translateTasksToJobs(includePaused=true);
             // if there are no jibs we simply create the default config
             if(len(jobs)==0) {
                 var config=static.DEFAULT_CONFIG;
