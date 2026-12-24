@@ -1141,7 +1141,9 @@ component extends="QuartzSupport" javaSettings='{
             var strStore=data.store?:"{}";
 			var store=validateStore(strStore);
             internalData.configUntranslated["store"]=store;
-            Quartz::store(configFile,internalData.configUntranslated);
+            // refresh resolved config so sendMessageInstance()'s start() uses the new store (LDEV-5300)
+            internalData.config=resolveEnvVar(internalData.configUntranslated);
+            internalData.configRaw=Quartz::store(configFile,internalData.configUntranslated);
             return strStore;
 		}
 		return "";
