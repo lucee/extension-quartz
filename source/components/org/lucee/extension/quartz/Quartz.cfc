@@ -272,16 +272,33 @@ component extends="QuartzSupport" javaSettings='{
 
                         // change store, this actually need a restart
                         if(!isNull(newData.store)) {
-                            // TODO 
-                            // var existingData=deserializeJSON(fileRead(cfc.getConfigFile()));
-                            cfc.stop();
-                            cfc.sendMessageStatic(cfc.getConfigFile(),{
-                                "action":"updatestore"
-                                ,"store":serializeJSON(newData.store)
-                            });
-                            if(fileExists(configFile)) fileDelete(configFile); // make sure the new startup does not pick up that file
-                            cfc.init(cfc.getConfigFile());
-                            cfc.start();
+                            // an invalid store is ignored, the current store stays, and the file is still consumed below,
+                            // otherwise the stopped scheduler would hit the same file again on every start (LDEV-7225)
+                            if(!isStruct(newData.store)) {
+                                log log=logname type="warn" text="Quartz Scheduler: ignoring [store] in [#configFile#], it must be a struct but is #cfc.describeStore(newData.store)#, keeping the current store";
+                            }
+                            else {
+                                cfc.stop();
+                                try {
+                                    cfc.sendMessageStatic(cfc.getConfigFile(),{
+                                        "action":"updatestore"
+                                        ,"store":serializeJSON(newData.store)
+                                    });
+                                }
+                                catch(storeEx) {
+                                    log log=logname type="error" text="Quartz Scheduler: could not update the store from [#configFile#]: #storeEx.message#" exception=storeEx;
+                                }
+                                finally {
+                                    // always consume the file and start again, so a failed store update cannot leave the scheduler stopped
+                                    try {
+                                        if(fileExists(configFile)) fileDelete(configFile); // make sure the new startup does not pick up that file
+                                    }
+                                    finally {
+                                        cfc.init(cfc.getConfigFile());
+                                        cfc.start();
+                                    }
+                                }
+                            }
                         }
                         if(fileExists(configFile)) fileDelete(configFile);
                     }
@@ -1076,9 +1093,15 @@ component extends="QuartzSupport" javaSettings='{
             return loadConfig();
         }
         if("updatestore"==action) {
+            // reject an invalid store before stopping, otherwise the scheduler stays stopped (LDEV-7225)
+            validateStore(data.store?:"{}");
             stop();
-            var res=Quartz::sendMessageStatic(variables.configFile, data,variables);
-            start();
+            try {
+                var res=Quartz::sendMessageStatic(variables.configFile, data,variables);
+            }
+            finally {
+                start();
+            }
             return res;
 		}
 
@@ -1104,13 +1127,36 @@ component extends="QuartzSupport" javaSettings='{
 		}
 		if("updatestore"==action) {
             var strStore=data.store?:"{}";
-			var store=deserializeJSON(strStore);
-            if(!isStruct(store)) throw "store need to be a struct";
+			var store=validateStore(strStore);
             internalData.configUntranslated["store"]=store;
             Quartz::store(configFile,internalData.configUntranslated);
             return strStore;
 		}
 		return "";
+	}
+
+	/**
+	 * checks that a store definition is JSON of a struct and returns it, throws "store need to be a struct" otherwise (LDEV-7225)
+	 */
+	public static struct function validateStore(required string strStore) {
+		try {
+			var store=deserializeJSON(arguments.strStore);
+		}
+		catch(e) {
+			throw "store need to be a struct";
+		}
+		if(!isStruct(store)) throw "store need to be a struct";
+		return store;
+	}
+
+	/**
+	 * describes a store value for log messages: its type, plus the value when it is a simple value
+	 */
+	public static string function describeStore(required any store) {
+		if(isSimpleValue(arguments.store)) return "the string [#arguments.store#]";
+		if(isArray(arguments.store)) return "an array";
+		if(isQuery(arguments.store)) return "a query";
+		return "a #getMetadata(arguments.store).type?:"value of another type"#";
 	}
 
     public function getMetadata() {
