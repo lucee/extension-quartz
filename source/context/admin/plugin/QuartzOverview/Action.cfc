@@ -52,15 +52,6 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
                 GatewayAction(variables.gatewayName,"stop",true);
                 GatewayAction(variables.gatewayName,"start",true);
             }
-            // import classic scheduled tasks (LDEV-5619)
-            else if(structKeyExists(form, "import")) {
-                var quartz=getQuartz(variables.gatewayName);
-                var jobs=org.lucee.extension.quartz.ClassicMigrator::translateTasksToJobs();
-                loop array=jobs item="local.job" {
-                    quartz.addJob(job);
-                }
-                org.lucee.extension.quartz.ClassicMigrator::pauseTasks();
-            }
         }
         catch(cfcatch) {
             handleException(lang, app, req, cfcatch);
