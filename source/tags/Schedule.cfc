@@ -17,7 +17,12 @@ component {
             required:false, 
             type:"string",
             default:"cfschedule",
-            hint:"Name of the variable that will contain the query result when action='list'. The query contains columns: task, path, file, startdate, starttime, enddate, endtime, url, component, port, interval, timeout, username, password, proxyserver, proxyport, proxyuser, proxypassword, resolveurl, publish, valid, paused, autoDelete, unique, useragent, slug, map. Default: 'cfschedule'."
+            hint:"Name of the variable that will contain the query result when action='list'. The query contains columns: task, path, file, startdate, starttime, enddate, endtime, url, component, port, interval, timeout, username, password, proxyserver, proxyport, proxyuser, proxypassword, resolveurl, publish, valid, paused, autoDelete, unique, useragent, slug, map. Default: 'cfschedule'. A scoped or dotted name (e.g. 'local.tasks', 'request.tasks') is resolved in the context of the caller."
+        },
+        "returnVariable": {
+            required:false,
+            type:"string",
+            hint:"Alias of the attribute 'result' (as in the classic cfschedule tag), wins when both are set."
         },
         "task": {
             required:false, 
@@ -252,7 +257,8 @@ component {
     }    
 
     private void function doList(required struct attributes, required struct caller) {
-        var rtnVariable=attributes.result?:"cfschedule";
+        // returnVariable is the classic name of the attribute (LDEV-7023)
+        var rtnVariable=org.lucee.extension.quartz.QuartzUtil::resolveResultName(attributes);
         var quartz=getQuartz();
 
         var raw=quartz.getJobsAsQuery(true);
@@ -327,7 +333,8 @@ component {
             rtn.valid[row]=true;
         }
 
-        caller[rtnVariable]=rtn;
+        // resolves "local.tasks" and the like in the caller, a plain key assignment would create a key named "local.tasks" (LDEV-7023)
+        org.lucee.extension.quartz.QuartzUtil::setCallerVariable(caller, rtnVariable, rtn);
     }
 
     private function getQuartz(string name="quartz-task") {
