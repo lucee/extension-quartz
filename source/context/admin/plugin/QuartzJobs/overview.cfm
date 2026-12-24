@@ -216,7 +216,58 @@ function insertTemplate(type) {
 				</tr>
 			</tfoot>
 		</table>
-		<input class="b submit" type="button" name="refresh" value="#lang.btnRefresh#" style="width:100%" onclick="window.location.reload();" />
+		<div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+			<input class="b submit" type="button" name="refresh" value="#lang.btnRefresh#" style="flex:1;" onclick="window.location.reload();" />
+			<label for="quartzAutoRefresh" style="white-space:nowrap;">Auto-refresh:
+				<select id="quartzAutoRefresh" onchange="setQuartzAutoRefresh(this.value)">
+					<option value="0">Off</option>
+					<option value="5">5s</option>
+					<option value="10">10s</option>
+					<option value="30">30s</option>
+					<option value="60">60s</option>
+				</select>
+			</label>
+		</div>
+		<script>
+			(function() {
+				var storageKey = "quartzJobsAutoRefresh";
+				var timer = null;
+				var initialTextarea = null;
+
+				function isUserBusy() {
+					var active = document.activeElement;
+					if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.tagName === "SELECT")) {
+						if (active.id !== "quartzAutoRefresh") return true;
+					}
+					var ta = document.getElementById("jobConfigTextarea");
+					if (ta && initialTextarea !== null && ta.value !== initialTextarea) return true;
+					var checked = document.querySelectorAll('input[name="row[]"]:checked');
+					if (checked && checked.length > 0) return true;
+					return false;
+				}
+
+				window.setQuartzAutoRefresh = function(seconds) {
+					var secs = parseInt(seconds, 10) || 0;
+					try { localStorage.setItem(storageKey, String(secs)); } catch (e) {}
+					if (timer) { clearInterval(timer); timer = null; }
+					if (secs > 0) {
+						timer = setInterval(function() {
+							if (!isUserBusy()) window.location.reload();
+						}, secs * 1000);
+					}
+				};
+
+				var ta = document.getElementById("jobConfigTextarea");
+				if (ta) initialTextarea = ta.value;
+				var sel = document.getElementById("quartzAutoRefresh");
+				if (sel) {
+					var saved = "0";
+					try { saved = localStorage.getItem(storageKey) || "0"; } catch (e) {}
+					sel.value = saved;
+					if (parseInt(saved, 10) > 0) window.setQuartzAutoRefresh(saved);
+				}
+			})();
+		</script>
 	<cfelse>
 		<p>#lang.noJobs#</p>
 	</cfif>
