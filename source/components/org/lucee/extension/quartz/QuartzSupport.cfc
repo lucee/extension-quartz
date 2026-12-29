@@ -126,7 +126,7 @@ abstract component {
             log log=variables.logName type="debug" text="Quartz Scheduler: bulk read of triggers not available, reading through the scheduler: #e.message#";
         }
 
-        var jobs={};
+        var jobs=structNew("casesensitive");
         loop array=this.getJobs() item="local.job" {
             jobs[job.getKey().getName()]=job;
         }
@@ -189,7 +189,7 @@ abstract component {
 
     public function exportJobs(boolean extended=false) {
         var triggers=getTriggers();
-        var jobs={};
+        var jobs=structNew("casesensitive"); // job names are case-sensitive (LDEV-7233)
         loop array=getJobs() item="local.job" {
             jobs[job.getKey().getName()]=job;
         }

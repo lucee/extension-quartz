@@ -781,11 +781,12 @@ component extends="QuartzSupport" javaSettings='{
         var sched=variables.scheduler;
         try {
             var fileIsPrimary=(variables.config.primary?:"store")=="file" && isArray(variables.config.jobs?:nullValue());
-            var configured={};
+            // job names are case-sensitive
+            var configured=structNew("casesensitive");
             loop array=(variables.config.jobs?:[]) item="local.jobData" {
                 if(isStruct(jobData)) configured[static.jobName(jobData)]=jobData;
             }
-            var scheduled={};
+            var scheduled=structNew("casesensitive");
             loop array=getTriggerData() item="local.entry" {
                 var key=entry.trigger.getKey();
                 if(QuartzUtil::isManualTrigger(entry.trigger)) continue;
@@ -854,7 +855,7 @@ component extends="QuartzSupport" javaSettings='{
      */
     private array function keepUnscheduledJobs(required array exported) {
         if(isNull(variables.scheduler) || !isArray(variables.config.jobs?:nullValue())) return arguments.exported;
-        var present={};
+        var present=structNew("casesensitive");
         loop array=arguments.exported item="local.job" { present[static.jobName(job)]=true; }
         var resolved=variables.config.jobs;
         var raw=variables.configUntranslated.jobs?:[];
@@ -862,7 +863,13 @@ component extends="QuartzSupport" javaSettings='{
             if(!isStruct(resolved[i])) continue;
             var name=static.jobName(resolved[i]);
             if(!len(name) || structKeyExists(present, name)) continue;
-            if(variables.scheduler.checkExists(new JobKey(name, "cfm"))) {
+            var jobKey=new JobKey(name, "cfm");
+            if(variables.scheduler.checkExists(jobKey)) {
+                var hasTrigger=false;
+                for(var trigger in variables.scheduler.getTriggersOfJob(jobKey)) {
+                    if(!QuartzUtil::isManualTrigger(trigger)) hasTrigger=true;
+                }
+                if(hasTrigger) continue;
                 arrayAppend(arguments.exported, duplicate(raw[i]));
                 present[name]=true;
                 log log=variables.logName type="warn" text="Quartz Scheduler: job [#name#] has no trigger, kept in the config file";

@@ -99,7 +99,9 @@ component implements="JavaSettings" implementsJava="org.quartz.JobListener,org.q
     public void function schedulerError(msg, cause) {
         try {
             // a failing job is already logged by the job itself and must not hide a store error
-            if(findNoCase("threw an unhandled exception", arguments.msg?:"")) return;
+            // Quartz reports it as msg "Job (<key> threw an exception." with cause "Job threw an unhandled exception."
+            var causeMsg=isNull(arguments.cause) ? "" : (arguments.cause.getMessage()?:"");
+            if(findNoCase("Job threw an unhandled exception", causeMsg)) return;
             // the Redis job store retries every 20 ms, log at most once a minute
             var tick=getTickCount();
             if(tick-variables.lastError<60000) {
@@ -110,16 +112,21 @@ component implements="JavaSettings" implementsJava="org.quartz.JobListener,org.q
             var more=variables.suppressed>0 ? " ("&variables.suppressed&" further errors suppressed)" : "";
             variables.suppressed=0;
             if(isNull(arguments.cause)) {
-                log log=variables.logName type="error" text="Quartz Scheduler error: "&(arguments.msg?:"")&more;
+                logError("Quartz Scheduler error: "&(arguments.msg?:"")&more);
                 return;
             }
             // the root cause first, Quartz's own message lists whole triggers
             var root=arguments.cause;
             var depth=0;
             while(!isNull(root.getCause()) && depth<10) { root=root.getCause(); depth++; }
-            log log=variables.logName type="error" text="Quartz Scheduler error: "&root.toString()&more&" - "&(arguments.msg?:"") exception=arguments.cause;
+            logError("Quartz Scheduler error: "&root.toString()&more&" - "&(arguments.msg?:""), arguments.cause);
         }
         catch(any ignore) {}
+    }
+
+    private void function logError(required string text, cause) {
+        if(isNull(arguments.cause)) log log=variables.logName type="error" text=arguments.text;
+        else log log=variables.logName type="error" text=arguments.text exception=arguments.cause;
     }
     public void function schedulerInStandbyMode() {}
     public void function schedulerStarted() {}

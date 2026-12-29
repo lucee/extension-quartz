@@ -53,6 +53,45 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
 				expect( q.getJobs().len() ).toBe( 1 );
 			} );
 
+			it( title="tells apart job names that differ only in case", skip=!hasRedis(), body=function() {
+				var q = startScheduler( "store", [
+					{ "label": "upper", "url": "/A.cfm", "cron": "0 0 0 1 1 ? 2099" },
+					{ "label": "lower", "url": "/a.cfm", "cron": "0 0 0 1 1 ? 2099" }
+				] );
+				expect( arrayLen( deserializeJSON( fileRead( q.getConfigFile() ) ).jobs ) ).toBe( 2 );
+				orphan( q, "/a.cfm" );
+				q.pauseJob( "/A.cfm", "cfm" ); // sync()
+				expect( arrayLen( deserializeJSON( fileRead( q.getConfigFile() ) ).jobs ) ).toBe( 2 );
+				q.loadConfig();
+				expect( q.getTriggers().len() ).toBe( 2 );
+				// the pause of /A.cfm must not be applied to /a.cfm
+				for ( var t in q.getTriggers() ) {
+					var expected = compare( t.getJobKey().getName(), "/A.cfm" ) == 0 ? "PAUSED" : "NORMAL";
+					expect( q.getJobStore().getTriggerState( t.getKey() ).name() ).toBe( expected );
+				}
+			} );
+
+			it( "does not let a failing job hide a store error", function() {
+				var path = getTempDirectory() & "quartz-7233-" & createUniqueId() & ".json";
+				fileWrite( path, serializeJSON( { "jobs": [ { "label": "fail", "slug": "fail", "component": "org.lucee.extension.quartz.example.DoesNotExist", "cron": "0 0 0 1 1 ? 2099" } ] } ) );
+				var q = new QuartzErrorProxy( path );
+				arrayAppend( variables.instances, q );
+				q.start();
+				var probe = new QuartzErrorProbe( q.getJobStore(), "scheduler" );
+				q.attachListener( probe );
+
+				q.triggerJob( "fail", "cfm" );
+				var waited = 0;
+				while ( probe.getSeen() == 0 && waited < 10000 ) { sleep( 100 ); waited += 100; }
+				expect( probe.getSeen() ).toBeGT( 0, "Quartz did not report the failing job" );
+				expect( arrayLen( probe.getLogged() ) ).toBe( 0 );
+
+				probe.schedulerError( "An error occurred while scanning for the next triggers to fire.", createObject( "java", "java.lang.RuntimeException" ).init( "store down" ) );
+				probe.schedulerError( "again", createObject( "java", "java.lang.RuntimeException" ).init( "store down" ) );
+				expect( arrayLen( probe.getLogged() ) ).toBe( 1 );
+				expect( probe.getLogged()[ 1 ] ).toInclude( "store down" );
+			} );
+
 			it( title="keeps the job in the config file when sync() runs", skip=!hasRedis(), body=function() {
 				var q = startScheduler( "store" );
 				orphan( q, "b" );
@@ -66,11 +105,11 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
 
 	private boolean function hasRedis() { return len( server.system.environment.REDIS_SERVER ?: "" ) > 0; }
 
-	private function startScheduler( required string primary ) {
+	private function startScheduler( required string primary, array jobs ) {
 		var path = getTempDirectory() & "quartz-7233-" & createUniqueId() & ".json";
 		fileWrite( path, serializeJSON( {
 			"primary": arguments.primary,
-			"jobs": [
+			"jobs": arguments.jobs ?: [
 				{ "label": "a", "slug": "a", "url": "/never.cfm", "cron": "0 0 0 1 1 ? 2099" },
 				{ "label": "b", "slug": "b", "url": "/never.cfm", "cron": "0 0 0 1 1 ? 2099" }
 			],
@@ -112,7 +151,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
 	private void function orphan( required any q, required string slug ) {
 		var store = arguments.q.getJobStore();
 		for ( var t in arguments.q.getTriggers() ) {
-			if ( t.getJobKey().getName() != arguments.slug ) continue;
+			if ( compare( t.getJobKey().getName(), arguments.slug ) != 0 ) continue;
 			var job = store.retrieveJob( t.getJobKey() );
 			store.storeJob( job.getJobBuilder().storeDurably( true ).build(), true );
 			store.removeTrigger( t.getKey() );
