@@ -798,7 +798,8 @@ component extends="QuartzSupport" javaSettings='{
                         var triggers=new HashSet();
                         triggers.add(entry.trigger);
                         sched.scheduleJob(entry.job, triggers, true);
-                        var wasPaused=(configured[triggerJob]?:{}).pause?:false;
+                        var cfgJob=configured[triggerJob]?:{};
+                        var wasPaused=cfgJob.pause?:false;
                         if(isBoolean(wasPaused) && wasPaused && "PAUSED"!=sched.getTriggerState(key).name()) sched.pauseTrigger(key);
                         repaired++;
                         log log=variables.logName type="warn" text="Quartz Scheduler: trigger [#key.toString()#] had no state and was scheduled again";
