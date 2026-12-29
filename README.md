@@ -220,6 +220,12 @@ Lower `clusterCheckinInterval` (for example `30000`) and `releaseTriggersInterva
 
 `releaseTriggersInterval` stays at the job store default unless the config sets it. That default (10 minutes) is also the gap seen when a manual `triggerJob()` run repeated on Redis: `quartz-redis-jobstore` 1.2.0.1-RC and 2.0.0.0-RC both leave a stateful one-shot trigger acquired (`timesTriggered` stays 0, `nextFireTime` stays set), and the next orphan pass puts it back to waiting. Quartz's smart misfire policy for that trigger is `FIRE_NOW`, so it runs again. The extension does not use `Scheduler.triggerJob()` for this. It schedules the one-shot with `RESCHEDULE_NEXT_WITH_EXISTING_COUNT` (no further fire once the original time has passed) and removes the trigger when the run finishes, including when the job throws. A second `triggerJob()` while that stateful job is still running is blocked and then completed by the misfire instruction without running. Quartz notifies `SchedulerListener.triggerFinalized`, and the manual-run listener removes that `MT_*` trigger. It is not run later, and a warning is logged because the second run was dropped. Shortening `releaseTriggersInterval` does not stop that repeat; it only makes the gap smaller.
 
+### Repair of jobs without a usable trigger
+
+When a write to the job store fails halfway (for example Redis rejecting writes at `maxmemory`), a job can be left with a trigger in state `NONE` or without a trigger. On every start and every `loadConfig()`, also when the config is unchanged and when `primary` is `"store"`, the extension schedules such jobs again from the data in the store. Jobs that are not in the store at all are not added again, and healthy jobs are not touched. Until it is repaired, a configured job without a trigger is kept in the config file.
+
+Errors of the job store while scheduling are written to the scheduler log at level `error`, at most once a minute.
+
 ## Documentation
 
 Full documentation is available in the [Lucee docs](https://github.com/lucee/lucee-docs):

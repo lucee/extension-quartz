@@ -23,6 +23,8 @@ component implements="JavaSettings" implementsJava="org.quartz.JobListener,org.q
     public function init(required any scheduler, string logName="scheduler") {
         variables.scheduler = arguments.scheduler;
         variables.logName = arguments.logName;
+        variables.lastError=0;
+        variables.suppressed=0;
         return this;
     }
 
@@ -92,7 +94,40 @@ component implements="JavaSettings" implementsJava="org.quartz.JobListener,org.q
     public void function jobsPaused(jobGroup) {}
     public void function jobResumed(jobKey) {}
     public void function jobsResumed(jobGroup) {}
-    public void function schedulerError(msg, cause) {}
+    // Errors of the scheduler thread, e.g. a job store (Redis) that rejects writes or cannot be reached.
+    // Quartz's own logging is bound to slf4j-nop, so this is the only place they reach the log. (LDEV-7233)
+    public void function schedulerError(msg, cause) {
+        try {
+            // a failing job is already logged by the job itself and must not hide a store error
+            // Quartz reports it as msg "Job (<key> threw an exception." with cause "Job threw an unhandled exception."
+            var causeMsg=isNull(arguments.cause) ? "" : (arguments.cause.getMessage()?:"");
+            if(findNoCase("Job threw an unhandled exception", causeMsg)) return;
+            // the Redis job store retries every 20 ms, log at most once a minute
+            var tick=getTickCount();
+            if(tick-variables.lastError<60000) {
+                variables.suppressed++;
+                return;
+            }
+            variables.lastError=tick;
+            var more=variables.suppressed>0 ? " ("&variables.suppressed&" further errors suppressed)" : "";
+            variables.suppressed=0;
+            if(isNull(arguments.cause)) {
+                logError("Quartz Scheduler error: "&(arguments.msg?:"")&more);
+                return;
+            }
+            // the root cause first, Quartz's own message lists whole triggers
+            var root=arguments.cause;
+            var depth=0;
+            while(!isNull(root.getCause()) && depth<10) { root=root.getCause(); depth++; }
+            logError("Quartz Scheduler error: "&root.toString()&more&" - "&(arguments.msg?:""), arguments.cause);
+        }
+        catch(any ignore) {}
+    }
+
+    private void function logError(required string text, cause) {
+        if(isNull(arguments.cause)) log log=variables.logName type="error" text=arguments.text;
+        else log log=variables.logName type="error" text=arguments.text exception=arguments.cause;
+    }
     public void function schedulerInStandbyMode() {}
     public void function schedulerStarted() {}
     public void function schedulerStarting() {}

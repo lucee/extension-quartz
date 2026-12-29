@@ -224,11 +224,13 @@ component extends="QuartzSupport" javaSettings='{
                                 loadJob(jobData,existingJobs);
                             }
                             catch(ex) {
-                                log log=variables.logName type="error" exception=ex;
+                                logLoadError(jobData, ex);
                             }
                         }
                     }
                 }
+                // jobs the store holds without a usable trigger are repaired, also when the store is authoritative (LDEV-7233)
+                if(hasStore) repairJobs();
                 variables.scheduler.start();
                 variables.state="running";
             }
@@ -365,6 +367,12 @@ component extends="QuartzSupport" javaSettings='{
         var raw = fileRead(variables.configFile);
         if(!isNull(variables.configRaw) && raw == variables.configRaw) {
             log log=variables.logName type="debug" text="Quartz Scheduler: config file [#variables.configFile#] unchanged, skipping reload";
+            // an unchanged config does not mean the store is intact: repair jobs without a usable trigger (LDEV-7233)
+            if(!isNull(variables.config.store.type) && !isNull(variables.scheduler) && "running"==getState()) {
+                lock name="quartz-scheduler" {
+                    if(repairJobs()>0) sync(true);
+                }
+            }
             return getState();
         }
 
@@ -444,11 +452,12 @@ component extends="QuartzSupport" javaSettings='{
                                 loadJob(jobData,existingJobs);
                         }
                         catch(ex) {
-                            log log=variables.logName type="error" exception=ex;
+                            logLoadError(jobData, ex);
                         }
                     }
                 }
             }
+            if(hasStore) repairJobs();
             // persist the reconciled state back to the config file
             sync(true);
             log log=variables.logName type="info" text="Quartz Scheduler: reloaded config file [#variables.configFile#]";
@@ -481,7 +490,7 @@ component extends="QuartzSupport" javaSettings='{
     private function sync(boolean async=false) {
         // start from the current config, so settings we do not manage here (thread pool, mcp, ...) survive
         var data=duplicate(variables.configUntranslated);
-        data["jobs"]=exportJobs();
+        data["jobs"]=keepUnscheduledJobs(exportJobs());
         data["listeners"]=variables.configUntranslated.listeners?:[];
         // only keep the store when it has content, an empty store is the same as no store (LDEV-7231)
         var storeDef=variables.configUntranslated.store?:{};
@@ -700,6 +709,11 @@ component extends="QuartzSupport" javaSettings='{
             else if(existingTriggerKey.name!=trigger.name || !isJobDataMapEqual(jobDetail.getJobDataMap(),job.getJobDataMap(),"pause")) {
                 deleteJob(jobKey);
             }
+            else if(isStatelessTrigger(existingTriggerKey)) {
+                // the trigger is stored but has no state, the scheduler never fires it (LDEV-7233)
+                log log=variables.logName type="warn" text="Quartz Scheduler: trigger [#existingTriggerKey.toString()#] has no state, scheduling it again";
+                variables.scheduler.deleteJob(jobKey);
+            }
             else {
                 // only "pause" differs, e.g. the job was paused or resumed in the scheduler: refresh the job data, the trigger stays
                 if(!isJobDataMapEqual(jobDetail.getJobDataMap(),job.getJobDataMap())) variables.scheduler.addJob(job,true,true);
@@ -708,6 +722,13 @@ component extends="QuartzSupport" javaSettings='{
                 //dump("------ update "&job.name&" ------");
                 return;
             }
+        }
+        // a JobDetail without a trigger (e.g. a write to the store failed halfway) is not in existingJobs and
+        // scheduleJob(job, trigger) would throw ObjectAlreadyExistsException, so replace the JobDetail (LDEV-7233)
+        else if(!isNull(variables.scheduler.getJobDetail(job.getKey()))) {
+            log log=variables.logName type="warn" text="Quartz Scheduler: job [#job.getKey().toString()#] has no trigger, scheduling it again";
+            scheduleTrigger(job, trigger, pause, true);
+            return;
         }
                 
         scheduleTrigger(job, trigger, pause);
@@ -721,12 +742,140 @@ component extends="QuartzSupport" javaSettings='{
      * Storing the trigger first and pausing it afterwards leaves a gap in which the scheduler thread of this
      * or of any other node on the same store can acquire the runnable trigger and fire the paused job. (LDEV-6785)
      */
-    private function scheduleTrigger(job, trigger, boolean pause) {
+    private function scheduleTrigger(job, trigger, boolean pause, boolean replace=false) {
         var sched=variables.scheduler;
         if(pause) sched.pauseTriggers(GroupMatcher::triggerGroupEquals(trigger.getKey().getGroup()));
-        sched.scheduleJob(job, trigger);
+        if(arguments.replace) {
+            var triggers=new HashSet();
+            triggers.add(trigger);
+            sched.scheduleJob(job, triggers, true);
+        }
+        else sched.scheduleJob(job, trigger);
         // for a job store that does not store a trigger of a paused group as paused
         if(pause && "PAUSED"!=sched.getTriggerState(trigger.getKey()).name()) sched.pauseTrigger(trigger.getKey());
+    }
+
+    private void function logLoadError(jobData, ex) {
+        var name=isStruct(arguments.jobData) ? (arguments.jobData.label?:static.jobName(arguments.jobData)) : "";
+        log log=variables.logName type="error" text="Quartz Scheduler: could not load job [#name#]: #arguments.ex.message#" exception=arguments.ex;
+    }
+
+    /**
+     * true for a stored trigger that may still fire but is in state NONE. The Redis job store leaves a trigger like
+     * that when a write fails between removing the old state and adding the new one; it never fires again. (LDEV-7233)
+     */
+    private boolean function isStatelessTrigger(required triggerKey) {
+        if("NONE"!=variables.scheduler.getTriggerState(arguments.triggerKey).name()) return false;
+        var trigger=variables.scheduler.getTrigger(arguments.triggerKey);
+        return !isNull(trigger) && trigger.mayFireAgain();
+    }
+
+    /**
+     * Repairs jobs whose JobDetail is in the store but that have no usable trigger (LDEV-7233).
+     * Works from what the store holds, so it is safe when the store is authoritative: a job that is not in the
+     * store at all (deleted on another node) is not added again, and healthy jobs are not touched.
+     * @return the number of repaired jobs
+     */
+    private numeric function repairJobs() {
+        var repaired=0;
+        var sched=variables.scheduler;
+        try {
+            var fileIsPrimary=(variables.config.primary?:"store")=="file" && isArray(variables.config.jobs?:nullValue());
+            // job names are case-sensitive
+            var configured=structNew("casesensitive");
+            loop array=(variables.config.jobs?:[]) item="local.jobData" {
+                if(isStruct(jobData)) configured[static.jobName(jobData)]=jobData;
+            }
+            var scheduled=structNew("casesensitive");
+            loop array=getTriggerData() item="local.entry" {
+                var key=entry.trigger.getKey();
+                if(QuartzUtil::isManualTrigger(entry.trigger)) continue;
+                var triggerJob=entry.trigger.getJobKey().getName();
+                scheduled[triggerJob]=true;
+                if("NONE"==entry.state.name() && entry.trigger.mayFireAgain() && (key.getGroup()=="cfm" || isPausedTriggerGroup(key.getGroup()))) {
+                    try {
+                        // same trigger, stored again so it gets a state; a paused trigger group stays paused.
+                        // A job paused with pauseJob() keeps its trigger in "cfm", only the config knows it was paused.
+                        var triggers=new HashSet();
+                        triggers.add(entry.trigger);
+                        sched.scheduleJob(entry.job, triggers, true);
+                        var cfgJob=configured[triggerJob]?:{};
+                        var wasPaused=cfgJob.pause?:false;
+                        if(isBoolean(wasPaused) && wasPaused && "PAUSED"!=sched.getTriggerState(key).name()) sched.pauseTrigger(key);
+                        repaired++;
+                        log log=variables.logName type="warn" text="Quartz Scheduler: trigger [#key.toString()#] had no state and was scheduled again";
+                    }
+                    catch(ex) {
+                        log log=variables.logName type="error" text="Quartz Scheduler: could not repair trigger [#key.toString()#]: #ex.message#" exception=ex;
+                    }
+                }
+            }
+
+            loop collection=sched.getJobKeys(GroupMatcher::jobGroupEquals("cfm")) index="local.i" item="local.jobKey" {
+                var name=jobKey.getName();
+                if(structKeyExists(scheduled, name)) continue;
+                try {
+                    var detail=sched.getJobDetail(jobKey);
+                    if(isNull(detail)) continue;
+                    // the file is authoritative and does not have this job
+                    if(fileIsPrimary && !structKeyExists(configured, name)) {
+                        sched.deleteJob(jobKey);
+                        continue;
+                    }
+                    // the stored job data wins over a possibly outdated config, which only adds startAt, endAt and pause
+                    var data=duplicate(configured[name]?:{});
+                    structDelete(data, "cron");
+                    structDelete(data, "interval");
+                    loop collection=detail.getJobDataMap() index="local.k" item="local.v" {
+                        if(k=="log" || k=="schedule" || (k=="pause" && structKeyExists(data, "pause"))) continue;
+                        data[k]=v;
+                    }
+                    if(compare(static.jobName(data), name)!=0) {
+                        log log=variables.logName type="error" text="Quartz Scheduler: job [#jobKey.toString()#] has no trigger and cannot be repaired automatically";
+                        continue;
+                    }
+                    if(!isNull(data.endAt) && parseDateTime(data.endAt)<=now()) continue;
+                    loadJob(data, {});
+                    repaired++;
+                }
+                catch(ex) {
+                    log log=variables.logName type="error" text="Quartz Scheduler: could not repair job [#jobKey.toString()#]: #ex.message#" exception=ex;
+                }
+            }
+        }
+        catch(e) {
+            log log=variables.logName type="error" text="Quartz Scheduler: could not check the store for jobs without a trigger: #e.message#" exception=e;
+        }
+        return repaired;
+    }
+
+    /**
+     * exportJobs() only lists jobs with a trigger. A configured job whose JobDetail is still in the store without
+     * one must stay in the config file, otherwise the next sync() loses it. A deleted job has no JobDetail. (LDEV-7233)
+     */
+    private array function keepUnscheduledJobs(required array exported) {
+        if(isNull(variables.scheduler) || !isArray(variables.config.jobs?:nullValue())) return arguments.exported;
+        var present=structNew("casesensitive");
+        loop array=arguments.exported item="local.job" { present[static.jobName(job)]=true; }
+        var resolved=variables.config.jobs;
+        var raw=variables.configUntranslated.jobs?:[];
+        loop from=1 to=min(arrayLen(resolved), arrayLen(raw)) index="local.i" {
+            if(!isStruct(resolved[i])) continue;
+            var name=static.jobName(resolved[i]);
+            if(!len(name) || structKeyExists(present, name)) continue;
+            var jobKey=new JobKey(name, "cfm");
+            if(variables.scheduler.checkExists(jobKey)) {
+                var hasTrigger=false;
+                for(var trigger in variables.scheduler.getTriggersOfJob(jobKey)) {
+                    if(!QuartzUtil::isManualTrigger(trigger)) hasTrigger=true;
+                }
+                if(hasTrigger) continue;
+                arrayAppend(arguments.exported, duplicate(raw[i]));
+                present[name]=true;
+                log log=variables.logName type="warn" text="Quartz Scheduler: job [#name#] has no trigger, kept in the config file";
+            }
+        }
+        return arguments.exported;
     }
 
     /**
