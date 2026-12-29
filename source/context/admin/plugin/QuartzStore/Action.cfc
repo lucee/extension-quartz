@@ -58,7 +58,8 @@ component extends="org.lucee.extension.quartz.QuartzPlugin" {
 				"action":"store"
 				,"type":"raw"
 			});
-			variables.storageLoaded=deserializeJSON(variables.storage);
+			// an empty store value means no store (LDEV-7231)
+			variables.storageLoaded=isSimpleValue(variables.storage) && !len(trim(variables.storage)) ? {} : deserializeJSON(variables.storage);
 			variables.hasStorage=structCount(storageLoaded)>0;
 		}
 		catch(cfcatch) {
