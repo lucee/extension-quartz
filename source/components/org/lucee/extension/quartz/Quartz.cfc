@@ -82,7 +82,7 @@ component extends="QuartzSupport" javaSettings='{
 	public static void function _init(string configFile, struct result) { 
         // load config
         result.configFile=resolvePath(arguments.configFile);
-        result.configUntranslated = deserializeJSON(fileRead(result.configFile));
+        result.configUntranslated = Quartz::readConfig(result.configFile);
         result.config = resolveEnvVar( result.configUntranslated);
         result.logName=result.config.logName?:"scheduler"; // TODO check if the log exist
         log log=result.logName type="debug" text="Quartz Scheduler: loaded config file [#result.configFile#]";
@@ -483,7 +483,10 @@ component extends="QuartzSupport" javaSettings='{
         var data=duplicate(variables.configUntranslated);
         data["jobs"]=exportJobs();
         data["listeners"]=variables.configUntranslated.listeners?:[];
-        data["store"]=variables.configUntranslated.store?:{};
+        // only keep the store when it has content, an empty store is the same as no store (LDEV-7231)
+        var storeDef=variables.configUntranslated.store?:{};
+        if(isStruct(storeDef) ? structCount(storeDef)>0 : (isSimpleValue(storeDef) && len(trim(storeDef))>0)) data["store"]=storeDef;
+        else structDelete(data,"store");
         if(structKeyExists(data,"primary") && isEmpty(data.primary)) structDelete(data,"primary");
         variables.configUntranslated=data;
         variables.config = resolveEnvVar(data);
@@ -493,8 +496,46 @@ component extends="QuartzSupport" javaSettings='{
 
     public static string function store(configFile,data) {
         var raw=serializeJSON(var:data,compact:false);
-        fileWrite(configFile,raw);
+        Quartz::writeConfig(configFile,raw);
         return raw;
+    }
+
+    /**
+     * writes config.json safely (LDEV-7231): the content goes to a temp file next to config.json,
+     * the temp file is checked by size, the current config.json is kept as config.json.bak while
+     * the temp file is moved into place, and the backup is deleted afterwards.
+     * data is a struct (serialized pretty printed) or an already serialized JSON string.
+     */
+    public static void function writeConfig(required string configFile, required any data) {
+        var json=isSimpleValue(arguments.data) ? arguments.data : serializeJSON(var:arguments.data,compact:false);
+        var expected=arrayLen(charsetDecode(json,"UTF-8")); // bytes, not chars
+        if(expected==0) throw "refusing to write an empty Quartz config";
+
+        var tmp=arguments.configFile&".tmp";
+        var bak=arguments.configFile&".bak";
+        fileWrite(tmp,json,"UTF-8");
+        if(getFileInfo(tmp).size!=expected) throw "Quartz config temp file is incomplete";
+
+        // an empty config.json is never copied over the backup, the backup may hold the last good config
+        if(fileExists(arguments.configFile) && getFileInfo(arguments.configFile).size>0) fileCopy(arguments.configFile,bak);
+        fileMove(tmp,arguments.configFile);
+        if(fileExists(bak)) fileDelete(bak);
+    }
+
+    /**
+     * reads config.json (LDEV-7231): config.json, or config.json.bak when config.json is missing or empty (0 bytes).
+     * when neither is usable, logs a warning and returns an empty config.
+     */
+    public static struct function readConfig(required string configFile) {
+        for(var f in [arguments.configFile, arguments.configFile&".bak"]) {
+            if(fileExists(f) && getFileInfo(f).size>0) {
+                var cfg=deserializeJSON(fileRead(f,"UTF-8"));
+                if(f!=arguments.configFile) log log="scheduler" type="warn" text="Quartz Scheduler: config file [#arguments.configFile#] is missing or empty, using the backup [#f#]";
+                if(isStruct(cfg)) return cfg;
+            }
+        }
+        log log="scheduler" type="warn" text="Quartz Scheduler: config file [#arguments.configFile#] is missing or empty, starting with an empty config";
+        return {};
     }
 
     /**

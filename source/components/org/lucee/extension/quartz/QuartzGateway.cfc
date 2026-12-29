@@ -106,7 +106,12 @@ component {
      * Quartz.cfc expands the path again, that only works when the file exists (LDEV-6460)
      */
     private static void function ensureConfigFile(required string configFile) {
-        if(!fileExists(arguments.configFile)) {
+        // an existing empty (0 byte) file counts as missing and is recreated (LDEV-7231),
+        // unless the backup config.json.bak still holds a config, then Quartz::readConfig() recovers it from there
+        var bak=arguments.configFile&".bak";
+        var usable=fileExists(arguments.configFile) && getFileInfo(arguments.configFile).size>0;
+        var bakUsable=fileExists(bak) && getFileInfo(bak).size>0;
+        if(!usable && !bakUsable) {
             // make sure parent directory exists
             var dir=getDirectoryFromPath(arguments.configFile);
             if(!directoryExists(dir)) {
@@ -127,7 +132,7 @@ component {
                     "store": {}
                 });
             }
-            fileWrite(arguments.configFile, config);
+            Quartz::writeConfig(arguments.configFile, config);
             // pause the existing tasks, so they not run twice
             org.lucee.extension.quartz.ClassicMigrator::pauseTasks();
         }
