@@ -8,6 +8,14 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="quartz" {
 				expect( cfg ).toInclude( '"jobs"' );
 				expect( right( trim( cfg ), 1 ) ).toBe( "}" );
 			});
+
+			it( "ships an Application.cfc beside QuartzGateway.cfc to isolate gateway calls from webroot Application.cfc", function() {
+				var app = new org.lucee.extension.quartz.Application();
+				expect( app.name ).toBe( "quartz-gateway" );
+				expect( app.sessionManagement ).toBeFalse();
+				expect( app.clientManagement ).toBeFalse();
+				expect( app.setClientCookies ).toBeFalse();
+			});
 		});
 
 		describe( "QuartzGateway config file resolution (LDEV-6460)", function() {
