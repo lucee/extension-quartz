@@ -1,10 +1,11 @@
 /**
- * Isolates Event Gateway calls to QuartzGateway.cfc from any user webroot Application.cfc.
- * Lucee's GatewayEngineImpl.call() executes /org/lucee/extension/quartz/QuartzGateway.cfc
- * through the active application listener. Without a local Application.cfc, Lucee walks up
- * to the webroot Application.cfc, where onRequestStart() guards (returning false, redirects,
- * auth checks) or onCFCRequest() can intercept init(), start(), and sendMessage(), leaving
- * the scheduler unstarted and sendGatewayMessage(..., {action:"state"}) returning "".
+ * LDEV-7235: isolates the calls from Lucee core to the event gateway QuartzGateway.cfc.
+ * Without this file, those gateway calls walk up to the user's webroot Application.cfc,
+ * which can block them, for example an auth guard in onRequestStart(). Quartz then
+ * silently doesn't start after a Lucee restart.
+ *
+ * With listenerMode="root", Lucee only uses the webroot Application.cfc, so this file
+ * doesn't cover that mode. Listener mode root is fixed separately in Lucee core under its own ticket.
  */
 component {
     this.name = "quartz-gateway";
